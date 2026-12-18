@@ -31,6 +31,29 @@ const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const auth = getAuth(app);
 
+let historyOrdersCache = null;
+let historyOrdersRequest = null;
+
+async function getHistoryOrders() {
+  if (historyOrdersCache) return historyOrdersCache;
+  if (!historyOrdersRequest) {
+    historyOrdersRequest = getDocs(collection(db, "orders"))
+      .then((snapshot) => {
+        historyOrdersCache = snapshot.docs
+          .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }))
+          .filter((order) => order.status === "completed");
+        historyOrdersCache.sort((a, b) => new Date(a.dateTime) - new Date(b.dateTime));
+        return historyOrdersCache;
+      })
+      .catch((error) => {
+        historyOrdersRequest = null;
+        throw error;
+      });
+  }
+  return historyOrdersRequest;
+}
+
+
 const historyList = document.getElementById("historyList");
 
 // =========================
@@ -71,32 +94,7 @@ async function renderHistory(searchTerm = "") {
 
   try {
 
-    const querySnapshot = await getDocs(
-      collection(db, "orders")
-    );
-
-    const orders = [];
-
-    querySnapshot.forEach((docSnap) => {
-
-      const order = docSnap.data();
-
-      if (order.status === "completed") {
-
-        orders.push({
-          id: docSnap.id,
-          ...order
-        });
-
-      }
-
-    });
-
-
-    // Oldest completed orders first
-    orders.sort((a, b) => {
-      return new Date(a.dateTime) - new Date(b.dateTime);
-    });
+    const orders = await getHistoryOrders();
     // =========================
 // FILTER SEARCH RESULTS
 // =========================
@@ -229,8 +227,10 @@ pageOrders.forEach((order) => {
             }
           );
 
-          // Remove it from history immediately
-          renderHistory();
+          // Update the local history cache after a successful restore
+          historyOrdersCache = historyOrdersCache.filter((item) => item.id !== order.id);
+          filteredOrders = filteredOrders.filter((item) => item.id !== order.id);
+          renderHistory(searchInput.value.trim());
 
         } catch (error) {
 

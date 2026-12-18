@@ -94,45 +94,30 @@ const monthNames = [
    LOAD INCOME
    ========================= */
 
+let incomeOrdersCache = null;
+let incomeOrdersRequest = null;
+
 async function loadIncome() {
-
   try {
-
-    const querySnapshot = await getDocs(
-      collection(db, "orders")
-    );
-
-    const orders = [];
-
-    querySnapshot.forEach((docSnap) => {
-
-      const order = docSnap.data();
-
-      /*
-       * Only completed orders count as income.
-       */
-      if (order.status === "completed") {
-
-        orders.push({
-          id: docSnap.id,
-          ...order
-        });
-
+    if (!incomeOrdersCache) {
+      if (!incomeOrdersRequest) {
+        incomeOrdersRequest = getDocs(collection(db, "orders"))
+          .then((querySnapshot) => querySnapshot.docs
+            .map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }))
+            .filter((order) => order.status === "completed"))
+          .catch((error) => {
+            incomeOrdersRequest = null;
+            throw error;
+          });
       }
+      incomeOrdersCache = await incomeOrdersRequest;
+    }
 
-    });
-
-
-    updateSelectedMonth(orders);
-    updateYearlySummary(orders);
-
-
+    updateSelectedMonth(incomeOrdersCache);
+    updateYearlySummary(incomeOrdersCache);
   } catch (error) {
-
     console.error("Error loading income:", error);
-
   }
-
 }
 
 

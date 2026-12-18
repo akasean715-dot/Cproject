@@ -34,6 +34,40 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const auth = getAuth(app);
+
+// Reuse one Firestore read for the order list and income totals.
+let ordersCache = null;
+let ordersRequest = null;
+
+async function getOrders(forceRefresh = false) {
+  if (forceRefresh) {
+    ordersCache = null;
+    ordersRequest = null;
+  }
+
+  if (ordersCache) return ordersCache;
+  if (!ordersRequest) {
+    ordersRequest = getDocs(collection(db, "orders"))
+      .then((snapshot) => {
+        ordersCache = snapshot.docs.map((docSnap) => ({
+          id: docSnap.id,
+          ...docSnap.data()
+        }));
+        return ordersCache;
+      })
+      .catch((error) => {
+        ordersRequest = null;
+        throw error;
+      });
+  }
+  return ordersRequest;
+}
+
+function invalidateOrdersCache() {
+  ordersCache = null;
+  ordersRequest = null;
+}
+
 // =========================
 // LOGIN
 // =========================
@@ -111,18 +145,7 @@ async function renderOrders(searchTerm = "") {
 
   try {
 
-    const querySnapshot = await getDocs(
-      collection(db, "orders")
-    );
-
-    const orders = [];
-
-    querySnapshot.forEach((docSnap) => {
-      orders.push({
-        id: docSnap.id,
-        ...docSnap.data()
-      });
-    });
+    const orders = await getOrders();
 
     // Sort orders by date and time: earliest first
     orders.sort((a, b) => {
@@ -187,6 +210,8 @@ async function renderOrders(searchTerm = "") {
              status: "completed"
            }
         );
+        invalidateOrdersCache();
+        renderOrders(searchInput?.value?.trim() || "");
 
 });
 
@@ -218,6 +243,7 @@ deleteBtn.addEventListener("click", () => {
 
       deletePopup.style.display = "none";
 
+      invalidateOrdersCache();
       renderOrders();
       calculateIncome();
 
@@ -363,6 +389,7 @@ editBtn.addEventListener("click", () => {
 
       document.getElementById("editPopup").style.display = "none";
 
+      invalidateOrdersCache();
       renderOrders();
       calculateIncome();
 
@@ -440,8 +467,10 @@ orderForm.addEventListener("submit", async (e) => {
     orderForm.reset();
 
 
-    // Reload orders
+    // Reload the latest orders after saving
+    invalidateOrdersCache();
     renderOrders();
+    calculateIncome();
 
 
   } catch (error) {
@@ -459,9 +488,7 @@ async function calculateIncome() {
 
   try {
 
-    const querySnapshot = await getDocs(
-      collection(db, "orders")
-    );
+    const orders = await getOrders();
 
     const now = new Date();
 
@@ -471,9 +498,7 @@ async function calculateIncome() {
     let monthlyIncome = 0;
     let annualIncome = 0;
 
-    querySnapshot.forEach((docSnap) => {
-
-      const order = docSnap.data();
+    orders.forEach((order) => {
 
       if (!order.dateTime) return;
 
@@ -524,9 +549,10 @@ refreshButton.addEventListener("click", async () => {
 
   try {
 
-    // Fetch the latest Firestore data
+    // Fetch once, then share the fresh result between both displays
+    invalidateOrdersCache();
     await Promise.all([
-      renderOrders(),
+      renderOrders(searchInput.value.trim()),
       calculateIncome()
     ]);
 
